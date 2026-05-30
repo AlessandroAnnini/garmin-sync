@@ -9,7 +9,7 @@ related_skills: []
 
 # Garmin Connect Integration
 
-Sync health and activity data from Garmin Connect using the `garminconnect` Python library. The working implementation lives at `/projects/garmin-sync/`.
+Sync health and activity data from Garmin Connect using the `garminconnect` Python library. The working implementation lives at `/projects/garmin-sync/`, installed as a package exposing the `garmin-sync` and `garmin-mcp` console scripts.
 
 ## Credentials
 
@@ -24,10 +24,11 @@ Tokens are saved to `~/.hermes/garmin_tokens/` after first login. Subsequent run
 ## Library
 
 ```bash
-uv pip install --python ~/.hermes/hermes-agent/venv/bin/python garminconnect
+cd /projects/garmin-sync
+uv sync --extra mcp
 ```
 
-Library: `garminconnect` (wraps `garth` for OAuth). Version in use: 0.3.2+
+Library: `garminconnect` (wraps `garth` for OAuth). Version in use: 0.3.2+ (declared in `pyproject.toml`).
 
 ## First-Time Login (MFA)
 
@@ -44,9 +45,9 @@ client.login()
 client.garth.dump(TOKEN_DIR)  # save token for reuse
 ```
 
-**Script to run interactively with MFA code as CLI arg:**
+**Command to run interactively with MFA code as CLI arg:**
 ```bash
-~/.hermes/hermes-agent/venv/bin/python /projects/garmin-sync/setup_login.py <MFA_CODE>
+cd /projects/garmin-sync && uv run garmin-sync setup <MFA_CODE>
 ```
 
 The MFA code is sent to the user's email or Garmin Connect app.
@@ -63,13 +64,13 @@ client = Garmin(email=email, password=password)
 Multiple rapid login attempts from the same IP trigger HTTP 429 from Garmin's mobile login endpoint. Messages: `Mobile login returned 429 — IP rate limited`. Wait 5-10 minutes before retrying. This affects the first login only — token reuse is never rate-limited.
 
 ### MFA cannot be done non-interactively without the code
-If `prompt_mfa` raises `EOFError` (stdin is a pipe, not a TTY), the login fails. Solution: pass the MFA code as a CLI argument to the setup script, not via stdin. Never try to do first-time MFA login from within `execute_code` or a background terminal — it will always fail with EOFError.
+If `prompt_mfa` raises `EOFError` (stdin is a pipe, not a TTY), the login fails. Solution: pass the MFA code as a CLI argument (`garmin-sync setup <MFA_CODE>`), not via stdin. Never try to do first-time MFA login from within `execute_code` or a background terminal — it will always fail with EOFError.
 
 ### MFA codes expire in ~30 seconds
 Garmin MFA codes are TOTP-style — they expire very quickly. The correct flow:
-1. Run the login script immediately when the user says "vai"
+1. Run the login command immediately when the user says "vai"
 2. User sends the code as soon as it arrives
-3. Pass the code as a CLI argument: `setup_login.py <MFA_CODE>`
+3. Pass the code as a CLI argument: `garmin-sync setup <MFA_CODE>`
 Do NOT use a background PTY process to wait for the code — the process exits before the user can respond via Telegram. Do NOT accumulate failed attempts before trying the code — each failed attempt triggers rate limiting.
 
 ### `client.garth` attribute may not exist on garminconnect 0.3.x
@@ -169,7 +170,7 @@ The local SQLite DB (`/projects/garmin-sync/data/garmin.db`) only stores dates f
 
 For certain activity types, the list endpoint (`get_activities_by_date`) returns only basic fields. To get sport-specific metrics, fetch full details via `client.get_activity(act_id)` and extract from `summaryDTO` + `metadataDTO`.
 
-Currently implemented for SUP (`stand_up_paddleboarding`, `stand_up_paddleboarding_v2`). The same pattern can be extended to cycling (power data), swimming (SWOLF), etc. — add the `typeKey` to the check set in `garmin_client.py` and extract the relevant fields.
+Currently implemented for SUP (`stand_up_paddleboarding`, `stand_up_paddleboarding_v2`). The same pattern can be extended to cycling (power data), swimming (SWOLF), etc. — add the `typeKey` to the shared `SUP_TYPES` set in `config.py` and extract the relevant fields in `client.py`.
 
 The report (`report.py`) displays SUP activities with extra lines: strokes/cadence, respiration rate, training effect, water estimate, and sensor info.
 
@@ -194,11 +195,7 @@ Key HRV fields (under `hrvSummary`):
 **Plugin vs MCP vs Skill+Project:**
 This project is correctly structured as a **skill + independent project** (batch pipeline). It does NOT belong as a Hermes plugin (no need to hook into agent lifecycle) or standalone MCP server. However, if interactive querying over historical data is desired ("how did I sleep last week?", "compare my last 5 SUP sessions"), the natural evolution is to add an **MCP server** (`mcp_server.py`) that reads from the same SQLite DB. The cron pipeline continues to populate data; the MCP server exposes it as queryable tools. Two access modes, one data source.
 
-**Idempotent sync:** Running `main.py` twice for the same date is safe — `INSERT OR REPLACE` on the `date` PRIMARY KEY overwrites the row (no duplicates). Without `--force`, the second run reads from cache and skips the API call entirely.
-
-## Reference Files
-
-- `references/data-schema.md` — full JSON schema for the `GarminDailyData` dict, including all SUP-specific fields and notes on data quirks.
+**Idempotent sync:** Running `garmin-sync` twice for the same date is safe — `INSERT OR REPLACE` on the `date` PRIMARY KEY overwrites the row (no duplicates). Without `--force`, the second run reads from cache and skips the API call entirely.
 
 ## MCP Server (Interactive Queries)
 
@@ -206,13 +203,11 @@ The MCP server exposes Garmin data as tools that Hermes can call conversationall
 
 ### Configuration
 
-Already configured in `~/.hermes/config.yaml`:
+Already configured in `~/.hermes/config.yaml` (points at the installed console script):
 ```yaml
 mcp_servers:
   garmin:
-    command: /home/alan/.hermes/hermes-agent/venv/bin/python
-    args:
-    - /projects/garmin-sync/mcp_server.py
+    command: /projects/garmin-sync/.venv/bin/garmin-mcp
 ```
 
 ### Available Tools (14 total)
@@ -248,44 +243,44 @@ User can ask naturally:
 
 ### Architecture
 
-The cron job (`main.py`) populates the SQLite DB daily. The MCP server reads from the same DB — two access modes, one data source:
+The cron job (`garmin-sync`) populates the SQLite DB daily. The MCP server reads from the same DB — two access modes, one data source:
 
 ```
-Cron (08:00 daily) → main.py → Garmin API → SQLite DB
-                                                ↑
-MCP Server → query tools → reads from ─────────┘
+Cron (08:00 daily) → garmin-sync → Garmin API → SQLite DB
+                                                    ↑
+MCP Server → query tools → reads from ─────────────┘
 ```
 
 ## Project Structure
 
 ```
 /projects/garmin-sync/
-  ├── main.py            # entry: sync date, print report (cron)
-  ├── mcp_server.py      # MCP server: 14 query tools (interactive)
-  ├── garmin_client.py   # auth + all data fetching
-  ├── storage.py         # SQLite persistence (garmin.db)
-  ├── report.py          # format Telegram-friendly report
-  ├── setup_login.py     # first-time MFA login helper
-  └── data/
-      └── garmin.db      # daily data store
+  ├── pyproject.toml             # package definition, console scripts
+  └── src/garmin_sync/
+      ├── cli.py                 # entry: sync/backfill/setup (garmin-sync)
+      ├── mcp_server.py          # MCP server: 14 query tools (garmin-mcp)
+      ├── client.py              # auth + all data fetching
+      ├── storage.py             # SQLite persistence (garmin.db)
+      ├── report.py              # format Telegram-friendly report
+      └── config.py              # env, paths, shared constants
 ```
 
 ## Usage
 
 ```bash
-PYTHON=~/.hermes/hermes-agent/venv/bin/python
+cd /projects/garmin-sync
 
 # First-time login with MFA
-$PYTHON /projects/garmin-sync/setup_login.py <MFA_CODE>
+uv run garmin-sync setup <MFA_CODE>
 
 # Sync yesterday (default)
-$PYTHON /projects/garmin-sync/main.py
+uv run garmin-sync
 
 # Sync specific date
-$PYTHON /projects/garmin-sync/main.py 2026-05-20
+uv run garmin-sync 2026-05-20
 
 # Force re-sync (ignore cache)
-$PYTHON /projects/garmin-sync/main.py --force
+uv run garmin-sync --force
 ```
 
 ## Cron Job
