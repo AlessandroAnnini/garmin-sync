@@ -2,7 +2,7 @@
 Generates a human-readable daily report from Garmin data.
 """
 
-from datetime import timedelta
+from garmin_sync.config import SUP_TYPES
 
 
 def fmt_duration(seconds: int | None) -> str:
@@ -43,8 +43,6 @@ ACTIVITY_EMOJI = {
     "yoga": "🧘",
     "open_water_swimming": "🌊",
 }
-
-SUP_TYPES = {"stand_up_paddleboarding", "stand_up_paddleboarding_v2"}
 
 
 def generate_report(data: dict) -> str:
@@ -115,9 +113,9 @@ def generate_report(data: dict) -> str:
         lines.append(f"⚡ Intensità: {mod}min moderata + {vig}min vigorosa")
 
     # Peso
-    weight = data.get("weight_kg")
-    if weight:
-        lines.append(f"⚖️ Peso: {weight / 1000:.1f} kg")
+    weight_g = data.get("weight_grams")
+    if weight_g:
+        lines.append(f"⚖️ Peso: {weight_g / 1000:.1f} kg")
 
     # Attività
     activities = data.get("activities", [])

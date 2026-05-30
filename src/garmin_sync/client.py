@@ -11,9 +11,7 @@ from datetime import date, timedelta
 
 from garminconnect import Garmin
 
-from garmin_sync.config import GARMIN_EMAIL, GARMIN_PASSWORD, TOKEN_DIR
-
-SUP_TYPES = {"stand_up_paddleboarding", "stand_up_paddleboarding_v2"}
+from garmin_sync.config import GARMIN_EMAIL, GARMIN_PASSWORD, SUP_TYPES, TOKEN_DIR
 
 
 def get_client() -> Garmin:
@@ -148,7 +146,7 @@ class GarminData:
             wi = self.client.get_weigh_ins(d, d)
             dws = wi.get("dailyWeightSummaries", [])
             if dws:
-                data["weight_kg"] = dws[0].get(
+                data["weight_grams"] = dws[0].get(
                     "summaryToEvenMorningWeight", {}
                 ).get("weight")
         except Exception as e:
