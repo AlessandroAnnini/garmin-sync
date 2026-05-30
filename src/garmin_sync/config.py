@@ -38,3 +38,7 @@ TOKEN_DIR: Path = Path(
 DB_PATH: Path = Path(
     os.environ.get("GARMIN_DB_PATH", str(DEFAULT_DATA_DIR / "garmin.db"))
 )
+
+# ── Domain constants ────────────────────────────────────────────────
+# Activity type keys that trigger SUP-specific detail enrichment.
+SUP_TYPES = {"stand_up_paddleboarding", "stand_up_paddleboarding_v2"}

@@ -59,3 +59,19 @@ def load_range(start: str, end: str) -> list[dict]:
     ).fetchall()
     conn.close()
     return [json.loads(r["data_json"]) for r in rows]
+
+
+def date_range() -> dict:
+    """Return earliest/latest stored date and the total day count."""
+    init_db()
+    conn = _get_conn()
+    row = conn.execute(
+        "SELECT MIN(date) AS min_date, MAX(date) AS max_date, COUNT(*) AS total_days "
+        "FROM daily_data"
+    ).fetchone()
+    conn.close()
+    return {
+        "earliest_date": row["min_date"],
+        "latest_date": row["max_date"],
+        "total_days": row["total_days"],
+    }

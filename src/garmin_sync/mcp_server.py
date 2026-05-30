@@ -12,45 +12,18 @@ Usage (stdio, configured in ~/.hermes/config.yaml):
 """
 
 import json
-import sqlite3
 from datetime import date, timedelta
-from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
-from garmin_sync.config import DB_PATH
+from garmin_sync.storage import date_range, load, load_range
 
 _server = FastMCP("garmin")
 
 
 # ── helpers ──────────────────────────────────────────────────────────
 
-def _get_conn():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-def _load_day(date_str: str) -> dict | None:
-    conn = _get_conn()
-    row = conn.execute(
-        "SELECT data_json FROM daily_data WHERE date = ?", (date_str,)
-    ).fetchone()
-    conn.close()
-    return json.loads(row["data_json"]) if row else None
-
-
-def _load_range(start: str, end: str) -> list[dict]:
-    conn = _get_conn()
-    rows = conn.execute(
-        "SELECT data_json FROM daily_data WHERE date BETWEEN ? AND ? ORDER BY date",
-        (start, end),
-    ).fetchall()
-    conn.close()
-    return [json.loads(r["data_json"]) for r in rows]
-
-
-def _date_or_yesterday(d: Optional[str]) -> str:
+def _date_or_yesterday(d: str | None) -> str:
     if d:
         return d
     return (date.today() - timedelta(days=1)).isoformat()
@@ -67,23 +40,23 @@ def _fmt_duration(seconds: int | None) -> str:
 # ── tools ────────────────────────────────────────────────────────────
 
 @_server.tool()
-def get_daily_stats(date: Optional[str] = None) -> str:
+def get_daily_stats(date: str | None = None) -> str:
     """Get full health stats for a specific date (default: yesterday).
     Returns body battery, HRV, sleep, stress, steps, calories, heart rate,
     training readiness, and activities. Date format: YYYY-MM-DD."""
     d = _date_or_yesterday(date)
-    data = _load_day(d)
+    data = load(d)
     if not data:
         return json.dumps({"error": f"No data for {d}. Run sync first."})
     return json.dumps(data, default=str)
 
 
 @_server.tool()
-def get_sleep(date: Optional[str] = None) -> str:
+def get_sleep(date: str | None = None) -> str:
     """Get sleep data for a specific date (default: yesterday).
     Returns duration, score, deep/light/REM/awake phases, and avg stress during sleep."""
     d = _date_or_yesterday(date)
-    data = _load_day(d)
+    data = load(d)
     if not data:
         return json.dumps({"error": f"No data for {d}"})
     sleep = {
@@ -105,11 +78,11 @@ def get_sleep(date: Optional[str] = None) -> str:
 
 
 @_server.tool()
-def get_hrv(date: Optional[str] = None) -> str:
+def get_hrv(date: str | None = None) -> str:
     """Get HRV (Heart Rate Variability) data for a specific date (default: yesterday).
     Returns last night HRV in ms, status (BALANCED/LOW/UNBALANCED), and feedback phrase."""
     d = _date_or_yesterday(date)
-    data = _load_day(d)
+    data = load(d)
     if not data:
         return json.dumps({"error": f"No data for {d}"})
     hrv = {
@@ -123,11 +96,11 @@ def get_hrv(date: Optional[str] = None) -> str:
 
 
 @_server.tool()
-def get_activities(date: Optional[str] = None) -> str:
+def get_activities(date: str | None = None) -> str:
     """Get activities for a specific date (default: yesterday).
     For SUP activities, includes paddle metrics (strokes, cadence, respiration, training effect)."""
     d = _date_or_yesterday(date)
-    data = _load_day(d)
+    data = load(d)
     if not data:
         return json.dumps({"error": f"No data for {d}"})
     activities = data.get("activities", [])
@@ -135,11 +108,11 @@ def get_activities(date: Optional[str] = None) -> str:
 
 
 @_server.tool()
-def get_body_battery(date: Optional[str] = None) -> str:
+def get_body_battery(date: str | None = None) -> str:
     """Get Body Battery data for a specific date (default: yesterday).
     Returns highest, lowest, charged, and drained values."""
     d = _date_or_yesterday(date)
-    data = _load_day(d)
+    data = load(d)
     if not data:
         return json.dumps({"error": f"No data for {d}"})
     bb = {
@@ -158,7 +131,7 @@ def get_sleep_trend(days: int = 7) -> str:
     Returns daily sleep duration, score, and phases for trend analysis."""
     end = (date.today() - timedelta(days=1)).isoformat()
     start = (date.today() - timedelta(days=days)).isoformat()
-    data_list = _load_range(start, end)
+    data_list = load_range(start, end)
     if not data_list:
         return json.dumps({"error": f"No data in range {start} to {end}"})
     trend = []
@@ -192,7 +165,7 @@ def get_hrv_trend(days: int = 7) -> str:
     Returns daily HRV values and status for trend analysis."""
     end = (date.today() - timedelta(days=1)).isoformat()
     start = (date.today() - timedelta(days=days)).isoformat()
-    data_list = _load_range(start, end)
+    data_list = load_range(start, end)
     if not data_list:
         return json.dumps({"error": f"No data in range {start} to {end}"})
     trend = []
@@ -220,7 +193,7 @@ def get_stress_trend(days: int = 7) -> str:
     Returns daily average and max stress levels (0-100 scale)."""
     end = (date.today() - timedelta(days=1)).isoformat()
     start = (date.today() - timedelta(days=days)).isoformat()
-    data_list = _load_range(start, end)
+    data_list = load_range(start, end)
     if not data_list:
         return json.dumps({"error": f"No data in range {start} to {end}"})
     trend = []
@@ -246,7 +219,7 @@ def get_steps_trend(days: int = 7) -> str:
     Returns daily steps, goal, and completion percentage."""
     end = (date.today() - timedelta(days=1)).isoformat()
     start = (date.today() - timedelta(days=days)).isoformat()
-    data_list = _load_range(start, end)
+    data_list = load_range(start, end)
     if not data_list:
         return json.dumps({"error": f"No data in range {start} to {end}"})
     trend = []
@@ -272,13 +245,13 @@ def get_steps_trend(days: int = 7) -> str:
 
 
 @_server.tool()
-def get_activity_history(activity_type: Optional[str] = None, days: int = 30) -> str:
+def get_activity_history(activity_type: str | None = None, days: int = 30) -> str:
     """Get activity history for the last N days (default: 30).
     Optionally filter by type (e.g. 'running', 'stand_up_paddleboarding_v2', 'strength_training').
     Returns all activities with details. SUP activities include paddle metrics."""
     end = (date.today() - timedelta(days=1)).isoformat()
     start = (date.today() - timedelta(days=days)).isoformat()
-    data_list = _load_range(start, end)
+    data_list = load_range(start, end)
     if not data_list:
         return json.dumps({"error": f"No data in range {start} to {end}"})
     all_activities = []
@@ -304,7 +277,7 @@ def get_body_battery_trend(days: int = 7) -> str:
     Returns daily highest and lowest values."""
     end = (date.today() - timedelta(days=1)).isoformat()
     start = (date.today() - timedelta(days=days)).isoformat()
-    data_list = _load_range(start, end)
+    data_list = load_range(start, end)
     if not data_list:
         return json.dumps({"error": f"No data in range {start} to {end}"})
     trend = []
@@ -335,7 +308,7 @@ def get_weekly_summary(weeks_ago: int = 0) -> str:
     if week_end >= today:
         week_end = today - timedelta(days=1)
 
-    data_list = _load_range(week_start.isoformat(), week_end.isoformat())
+    data_list = load_range(week_start.isoformat(), week_end.isoformat())
     if not data_list:
         return json.dumps({"error": f"No data for week {week_start} to {week_end}"})
 
@@ -396,24 +369,15 @@ def get_weekly_summary(weeks_ago: int = 0) -> str:
 def get_data_range() -> str:
     """Get the date range of available data in the local database.
     Use this to know which dates you can query."""
-    conn = _get_conn()
-    row = conn.execute(
-        "SELECT MIN(date) as min_date, MAX(date) as max_date, COUNT(*) as total_days FROM daily_data"
-    ).fetchone()
-    conn.close()
-    return json.dumps({
-        "earliest_date": row["min_date"],
-        "latest_date": row["max_date"],
-        "total_days": row["total_days"],
-    })
+    return json.dumps(date_range())
 
 
 @_server.tool()
 def compare_days(date1: str, date2: str) -> str:
     """Compare two specific days side by side. Both dates in YYYY-MM-DD format.
     Returns key metrics for both days for easy comparison."""
-    d1 = _load_day(date1)
-    d2 = _load_day(date2)
+    d1 = load(date1)
+    d2 = load(date2)
     if not d1:
         return json.dumps({"error": f"No data for {date1}"})
     if not d2:
