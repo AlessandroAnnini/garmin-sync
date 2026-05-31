@@ -11,7 +11,53 @@ from datetime import date, timedelta
 
 from garminconnect import Garmin
 
-from garmin_sync.config import GARMIN_EMAIL, GARMIN_PASSWORD, SUP_TYPES, TOKEN_DIR
+from garmin_sync.config import (
+    GARMIN_EMAIL,
+    GARMIN_PASSWORD,
+    SUP_TYPES,
+    TOKEN_DIR,
+    WALK_TYPES,
+)
+
+# Maps of {output key in our entry dict: Garmin summaryDTO source key}.
+# Fields shared by every enriched activity (all confirmed via SUP enrichment).
+_COMMON_DETAIL_FIELDS = {
+    "training_effect_label": "trainingEffectLabel",
+    "aerobic_te_message": "aerobicTrainingEffectMessage",
+    "anaerobic_te_message": "anaerobicTrainingEffectMessage",
+    "moderate_intensity_minutes": "moderateIntensityMinutes",
+    "vigorous_intensity_minutes": "vigorousIntensityMinutes",
+    "body_battery_diff": "differenceBodyBattery",
+    "water_estimated_ml": "waterEstimated",
+}
+
+_SUP_DETAIL_FIELDS = {
+    **_COMMON_DETAIL_FIELDS,
+    "total_strokes": "totalNumberOfStrokes",
+    "avg_stroke_distance_m": "averageStrokeDistance",
+    "avg_stroke_cadence": "averageStrokeCadence",
+    "max_stroke_cadence": "maxStrokeCadence",
+    "avg_respiration_rate": "avgRespirationRate",
+    "min_respiration_rate": "minRespirationRate",
+    "max_respiration_rate": "maxRespirationRate",
+    "recovery_hr": "recoveryHeartRate",
+}
+
+# Verified against activityId=23072434953 (Ancona Walking, 2026-05-30).
+_WALK_DETAIL_FIELDS = {
+    **_COMMON_DETAIL_FIELDS,
+    "elevation_loss": "elevationLoss",
+    "max_elevation": "maxElevation",
+    "min_elevation": "minElevation",
+    "avg_elevation": "avgElevation",
+    "moving_duration": "movingDuration",
+    "elapsed_duration": "elapsedDuration",
+    "avg_moving_speed": "averageMovingSpeed",
+    "max_speed": "maxSpeed",
+    "steps": "steps",
+    "avg_cadence": "averageRunCadence",
+    "max_cadence": "maxRunCadence",
+}
 
 
 def get_client() -> Garmin:
@@ -136,6 +182,8 @@ class GarminData:
 
                 if atype in SUP_TYPES:
                     self._enrich_sup(act.get("activityId"), entry)
+                elif atype in WALK_TYPES:
+                    self._enrich_detail(act.get("activityId"), entry, _WALK_DETAIL_FIELDS)
 
                 data["activities"].append(entry)
         except Exception as e:
@@ -164,48 +212,44 @@ class GarminData:
 
         return data
 
-    # ── SUP enrichment ──────────────────────────────────────────────
+    # ── enrichment ──────────────────────────────────────────────────
 
-    def _enrich_sup(self, activity_id: int | None, entry: dict) -> None:
-        """Fetch full activity details and add SUP-specific metrics."""
+    def _enrich_detail(
+        self, activity_id: int | None, entry: dict, field_map: dict[str, str]
+    ) -> dict | None:
+        """Fetch full activity details and copy mapped summaryDTO fields into *entry*.
+
+        Only present (non-null) values are copied. Returns the raw details dict
+        for callers that need extra sub-objects (e.g. SUP sensor metadata).
+        """
         if not activity_id:
-            return
+            return None
         try:
             details = self.client.get_activity(activity_id)
-            summary = details.get("summaryDTO", {})
-            metadata = details.get("metadataDTO", {})
-
-            # Paddle metrics
-            entry["total_strokes"] = summary.get("totalNumberOfStrokes")
-            entry["avg_stroke_distance_m"] = summary.get("averageStrokeDistance")
-            entry["avg_stroke_cadence"] = summary.get("averageStrokeCadence")
-            entry["max_stroke_cadence"] = summary.get("maxStrokeCadence")
-            entry["water_estimated_ml"] = summary.get("waterEstimated")
-
-            # Respiration
-            entry["avg_respiration_rate"] = summary.get("avgRespirationRate")
-            entry["min_respiration_rate"] = summary.get("minRespirationRate")
-            entry["max_respiration_rate"] = summary.get("maxRespirationRate")
-
-            # Training effects
-            entry["training_effect_label"] = summary.get("trainingEffectLabel")
-            entry["aerobic_te_message"] = summary.get("aerobicTrainingEffectMessage")
-            entry["anaerobic_te_message"] = summary.get("anaerobicTrainingEffectMessage")
-            entry["recovery_hr"] = summary.get("recoveryHeartRate")
-            entry["body_battery_diff"] = summary.get("differenceBodyBattery")
-            entry["vigorous_intensity_minutes"] = summary.get("vigorousIntensityMinutes")
-            entry["moderate_intensity_minutes"] = summary.get("moderateIntensityMinutes")
-
-            # External HR sensor (e.g. Polar Verity Sense)
-            sensors = metadata.get("sensors") or []
-            hr_sensor = next(
-                (s for s in sensors if s.get("antplusDeviceType") == "HEART_RATE"),
-                None,
-            )
-            if hr_sensor:
-                entry["hr_sensor_type"] = hr_sensor.get("sourceType")
-                entry["hr_sensor_battery_status"] = hr_sensor.get("batteryStatus")
-                entry["hr_sensor_battery_level"] = hr_sensor.get("batteryLevel")
-
         except Exception as e:
-            entry["sup_details_error"] = str(e)
+            entry["details_error"] = str(e)
+            return None
+
+        summary = details.get("summaryDTO", {})
+        for out_key, src_key in field_map.items():
+            value = summary.get(src_key)
+            if value is not None:
+                entry[out_key] = value
+        return details
+
+    def _enrich_sup(self, activity_id: int | None, entry: dict) -> None:
+        """Add SUP paddle metrics plus external HR sensor info from metadata."""
+        details = self._enrich_detail(activity_id, entry, _SUP_DETAIL_FIELDS)
+        if not details:
+            return
+
+        # External HR sensor (e.g. Polar Verity Sense)
+        sensors = details.get("metadataDTO", {}).get("sensors") or []
+        hr_sensor = next(
+            (s for s in sensors if s.get("antplusDeviceType") == "HEART_RATE"),
+            None,
+        )
+        if hr_sensor:
+            entry["hr_sensor_type"] = hr_sensor.get("sourceType")
+            entry["hr_sensor_battery_status"] = hr_sensor.get("batteryStatus")
+            entry["hr_sensor_battery_level"] = hr_sensor.get("batteryLevel")

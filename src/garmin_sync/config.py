@@ -40,5 +40,6 @@ DB_PATH: Path = Path(
 )
 
 # ── Domain constants ────────────────────────────────────────────────
-# Activity type keys that trigger SUP-specific detail enrichment.
+# Activity type keys that trigger a second get_activity() detail fetch.
 SUP_TYPES = {"stand_up_paddleboarding", "stand_up_paddleboarding_v2"}
+WALK_TYPES = {"walking"}

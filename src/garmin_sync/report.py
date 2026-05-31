@@ -2,7 +2,7 @@
 Generates a human-readable daily report from Garmin data.
 """
 
-from garmin_sync.config import SUP_TYPES
+from garmin_sync.config import SUP_TYPES, WALK_TYPES
 
 
 def fmt_duration(seconds: int | None) -> str:
@@ -43,6 +43,79 @@ ACTIVITY_EMOJI = {
     "yoga": "🧘",
     "open_water_swimming": "🌊",
 }
+
+
+def _te_lines(act: dict) -> list[str]:
+    """Shared training-effect / recovery / body-battery line."""
+    te_label = act.get("training_effect_label")
+    rec_hr = act.get("recovery_hr")
+    bb_diff = act.get("body_battery_diff")
+    if not (te_label or rec_hr or bb_diff is not None):
+        return []
+    parts = []
+    if te_label:
+        parts.append(f"TE: {te_label}")
+    if rec_hr:
+        parts.append(f"FC rec: {rec_hr:.0f}bpm")
+    if bb_diff is not None:
+        parts.append(f"BB: {bb_diff:+d}")
+    return [f"   📈 {' · '.join(parts)}"]
+
+
+def _sup_lines(act: dict) -> list[str]:
+    out = []
+    strokes = act.get("total_strokes")
+    cadence = act.get("avg_stroke_cadence")
+    stroke_dist = act.get("avg_stroke_distance_m")
+    max_cad = act.get("max_stroke_cadence")
+    if strokes or cadence:
+        cad_str = f"{cadence:.0f} str/min" if cadence else "—"
+        max_cad_str = f" (max {max_cad:.0f})" if max_cad else ""
+        sd_str = f" · {stroke_dist:.2f}m/stroke" if stroke_dist else ""
+        out.append(f"   🚣 Colpi: {strokes or '—'} · {cad_str}{max_cad_str}{sd_str}")
+
+    resp = act.get("avg_respiration_rate")
+    if resp:
+        rmin = act.get("min_respiration_rate")
+        rmax = act.get("max_respiration_rate")
+        range_str = f" ({rmin:.0f}–{rmax:.0f})" if rmin and rmax else ""
+        out.append(f"   🌬️ Respirazione: {resp:.0f} rpm{range_str}")
+
+    out.extend(_te_lines(act))
+
+    water = act.get("water_estimated_ml")
+    if water:
+        out.append(f"   💧 Acqua stimata: {water:.0f}ml")
+
+    hr_sensor = act.get("hr_sensor_type")
+    if hr_sensor:
+        hr_bat = act.get("hr_sensor_battery_level")
+        bat_str = f" 🔋{hr_bat}%" if hr_bat is not None else ""
+        out.append(f"   📡 Sensore HR: {hr_sensor}{bat_str}")
+    return out
+
+
+def _walk_lines(act: dict) -> list[str]:
+    out = []
+    cad = act.get("avg_cadence")
+    if cad:
+        max_cad = act.get("max_cadence")
+        max_str = f" (max {max_cad:.0f})" if max_cad else ""
+        out.append(f"   🦶 Cadenza: {cad:.0f} spm{max_str}")
+
+    gain = act.get("elevation_gain")
+    loss = act.get("elevation_loss")
+    if gain or loss:
+        gain_str = f"+{gain:.0f}m" if gain else ""
+        loss_str = f" -{loss:.0f}m" if loss else ""
+        out.append(f"   ⛰️ Dislivello: {gain_str}{loss_str}".rstrip())
+
+    steps = act.get("steps")
+    if steps:
+        out.append(f"   👣 Passi: {steps:,}")
+
+    out.extend(_te_lines(act))
+    return out
 
 
 def generate_report(data: dict) -> str:
@@ -142,47 +215,11 @@ def generate_report(data: dict) -> str:
                 parts.append(f"↑{elev:.0f}m")
             lines.append("   " + " · ".join(parts))
 
-            # SUP-specific detail block
+            # Type-specific detail block (from get_activity() enrichment)
             if atype in SUP_TYPES:
-                sup_lines = []
-                strokes = act.get("total_strokes")
-                cadence = act.get("avg_stroke_cadence")
-                stroke_dist = act.get("avg_stroke_distance_m")
-                max_cad = act.get("max_stroke_cadence")
-                if strokes or cadence:
-                    cad_str = f"{cadence:.0f} str/min" if cadence else "—"
-                    max_cad_str = f" (max {max_cad:.0f})" if max_cad else ""
-                    sd_str = f" · {stroke_dist:.2f}m/stroke" if stroke_dist else ""
-                    sup_lines.append(f"   🚣 Colpi: {strokes or '—'} · {cad_str}{max_cad_str}{sd_str}")
-
-                resp = act.get("avg_respiration_rate")
-                if resp:
-                    rmin = act.get("min_respiration_rate")
-                    rmax = act.get("max_respiration_rate")
-                    range_str = f" ({rmin:.0f}–{rmax:.0f})" if rmin and rmax else ""
-                    sup_lines.append(f"   🌬️ Respirazione: {resp:.0f} rpm{range_str}")
-
-                te_label = act.get("training_effect_label")
-                rec_hr = act.get("recovery_hr")
-                bb_diff = act.get("body_battery_diff")
-                if te_label or rec_hr or bb_diff is not None:
-                    te_str = f"TE: {te_label}" if te_label else ""
-                    rec_str = f"FC rec: {rec_hr}bpm" if rec_hr else ""
-                    bb_str = f"BB: {bb_diff:+d}" if bb_diff is not None else ""
-                    parts2 = [s for s in [te_str, rec_str, bb_str] if s]
-                    sup_lines.append("   📈 " + " · ".join(parts2))
-
-                water = act.get("water_estimated_ml")
-                if water:
-                    sup_lines.append(f"   💧 Acqua stimata: {water:.0f}ml")
-
-                hr_sensor = act.get("hr_sensor_type")
-                hr_bat = act.get("hr_sensor_battery_level")
-                if hr_sensor:
-                    bat_str = f" 🔋{hr_bat}%" if hr_bat is not None else ""
-                    sup_lines.append(f"   📡 Sensore HR: {hr_sensor}{bat_str}")
-
-                lines.extend(sup_lines)
+                lines.extend(_sup_lines(act))
+            elif atype in WALK_TYPES:
+                lines.extend(_walk_lines(act))
     else:
         lines.append("\n🛋️ Nessuna attività registrata")
 
